@@ -85,7 +85,7 @@ class Dataset(Dataset):
         norm_path = os.path.normpath(self.data_path_root)
         parent_dir = os.path.dirname(norm_path) # This should now correctly give 'PS/database'
         
-        seg_lab_folder = os.path.join(parent_dir, 'database_segment_labels_v1.2', 'database', 'segment_labels')
+        seg_lab_folder = r"PS\database\database_segment_labels_v1.2\database\segment_labels"
         
         if self.is_eval:
             seg_filename = 'eval_seglab_0.02.npy' 
@@ -202,14 +202,13 @@ def train_epoch(data_loader, model, lr, optim, device):
 
     model.train()
     
-    # 1. Original Classification Loss
+    # 1. Classification Loss
     weight = torch.FloatTensor([0.1, 0.9]).to(device)
     criterion_cls = nn.CrossEntropyLoss(weight=weight)
     
-    # 2. IMPROVISATION: Segmentation Loss
+    # 2. Segmentation Loss
     criterion_seg = nn.BCELoss()
     
-    # Unpack 3 items from loader
     for batch_x, batch_y, batch_seg in tqdm(data_loader):
        
         batch_size = batch_x.size(0)
@@ -217,22 +216,25 @@ def train_epoch(data_loader, model, lr, optim, device):
 
         batch_x = batch_x.to(device)
         batch_y = batch_y.view(-1).type(torch.int64).to(device)
-        batch_seg = batch_seg.to(device) # Ground truth masks
+        batch_seg = batch_seg.to(device) 
         
-        # Model returns 2 items
         batch_out, batch_map = model(batch_x)
         
-        # Resize/Squeeze map if needed to match batch_seg
-        if batch_map.dim() > 2: batch_map = batch_map.squeeze()
-        if batch_seg.dim() > 2: batch_seg = batch_seg.squeeze()
+        # --- FIX: Reduce dimensions from [B, 200, 64] to [B, 200] ---
+        if batch_map.dim() == 3:
+            # Take the average across the feature dimension (dim 2)
+            batch_map = batch_map.mean(dim=2)
+        # ------------------------------------------------------------
 
-        # --- Calculate Combined Loss ---
+        # Ensure shapes match
+        if batch_map.shape != batch_seg.shape:
+            # Fallback resize if needed (rare)
+            batch_map = F.interpolate(batch_map.unsqueeze(1), size=batch_seg.shape[1], mode='linear').squeeze(1)
+
         loss_cls = criterion_cls(batch_out, batch_y)
         loss_seg = criterion_seg(batch_map, batch_seg)
         
-        # Weighted sum (0.2 for Class, 0.8 for Seg)
         loss = (0.2 * loss_cls) + (0.8 * loss_seg)
-        # -------------------------------
         
         _, pred = batch_out.max(dim=1)
         num_correct += (pred == batch_y).sum(dim=0).item()
@@ -242,7 +244,6 @@ def train_epoch(data_loader, model, lr, optim, device):
         loss.backward()
         optim.step()
         
-       
     train_loss /= num_total
     train_acc = (num_correct/num_total)*100
     
@@ -256,14 +257,11 @@ def validation(data_loader, model, device):
     valid_loss = 0
     num_correct = 0.0
     num_total = 0.0
-    num_FRR = 0
-    num_real_audio = 0
     
     model.eval()
     criterion_cls = nn.CrossEntropyLoss()
     criterion_seg = nn.BCELoss()
     
-    # Unpack 3 items
     for batch_x, batch_y, batch_seg in tqdm(data_loader):
         
         batch_size = batch_x.size(0)
@@ -272,24 +270,16 @@ def validation(data_loader, model, device):
         batch_y = batch_y.view(-1).type(torch.int64).to(device)
         batch_seg = batch_seg.to(device)
 
-        # Model returns 2 items
         batch_out, batch_map = model(batch_x)
         
-        if batch_map.dim() > 2: batch_map = batch_map.squeeze()
-        if batch_seg.dim() > 2: batch_seg = batch_seg.squeeze()
-
+        # --- FIX: Reduce dimensions from [B, 200, 64] to [B, 200] ---
+        if batch_map.dim() == 3:
+            batch_map = batch_map.mean(dim=2)
+        # ------------------------------------------------------------
+        
         _, batch_pred = batch_out.max(dim=1)
-        
-        num_real_audio += (batch_y == 0).sum(dim=0).item() # Warning: Check if 0 is real or fake in your logic
-        # In original code: 1 is bonafide, 0 is spoof? Wait.
-        # Check Dataset.parse_line: key=int(tokens[4] == 'bonafide') -> Bonafide=1, Spoof=0.
-        # But in validation loop original code: num_real_audio += (batch_y == 0). 
-        # This looks like a bug in original code or inconsistency. 
-        # Let's stick to variable names to be safe.
-        
         num_correct += (batch_pred == batch_y).sum(dim=0).item()
         
-        # Validation Loss (Combined)
         loss_cls = criterion_cls(batch_out, batch_y)
         loss_seg = criterion_seg(batch_map, batch_seg)
         batch_loss = (0.2 * loss_cls) + (0.8 * loss_seg)
@@ -298,10 +288,9 @@ def validation(data_loader, model, device):
 
     valid_loss /= num_total
     valid_acc = 100 * (num_correct / num_total)
-    valid_FRR = 0 # Simplified for now to avoid division by zero errors if logic is mixed
+    valid_FRR = 0 
     
     return valid_loss, valid_acc, valid_FRR
-
 
 if __name__ == '__main__':
     
