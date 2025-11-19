@@ -21,7 +21,6 @@ import yaml
 import copy
 
 
-
 class SSLModel(nn.Module):
     def __init__(self,device):
         super(SSLModel, self).__init__()
@@ -93,7 +92,6 @@ class ResNet(nn.Module):
         return x
 
 
-
 class Model(nn.Module):
     def __init__(self,device, class_num = 2):
         super().__init__()
@@ -159,7 +157,6 @@ class Model(nn.Module):
         x = x.transpose(1,2)  
 
 
-
         batch_size = x.shape[0]
         seq_len = x.shape[1]
         embb = x.shape[2]  
@@ -173,7 +170,6 @@ class Model(nn.Module):
         D = D.view(batch_size,1, seq_len,embb)
 
         
-        
         path_1 = self.conv2(D) 
         
         path_2 = self.downsample(path_1)
@@ -183,7 +179,7 @@ class Model(nn.Module):
         
         
         D = self.conv4(path_1 + path_2).squeeze() 
-        D = self.sigmoid(D)
+        D = self.sigmoid(D) # [Batch_Size, 200] Attention Map
 
       
         x = torch.mul(D, x)   #f meature embeddings  (bs,200,128)
@@ -191,5 +187,5 @@ class Model(nn.Module):
         x = self.dense1(x)
         x = self.dense2(x.squeeze()) 
             
-
-        return x
+        # --- IMPROVISATION CHANGE: Return both x (prediction) and D (heatmap) ---
+        return x, D
